@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from lawref.cli.fetch import dlc_query
 from lawref.fetch import pipeline
 from lawref.fetch.models import LawItem, Page
 from lawref.fetch.sources import FlkQuery, NationalLawDatabaseProvider, Provider, flk
@@ -33,6 +34,13 @@ class FlkRequestTest(unittest.IsolatedAsyncioTestCase):
         _, payload = await self.payload(lambda p: p.search(query, page_size=50))
         self.assertEqual((payload["searchType"], payload["sxx"], payload["flfgCodeId"], payload["searchContent"],
                           payload["pageSize"]), (1, [4, 3, 2, 1], [], "某法", 50))
+
+    def test_dlc_query_validity_switch(self):
+        # 默认只取现行/尚未生效；--all-validity 才带已修改、已废止。
+        self.assertEqual(dlc_query(400, False).validity, (4, 3))
+        self.assertEqual(dlc_query(400, True).validity, flk.ALL_VALIDITY)
+        self.assertEqual(dlc_query(400, True).lawmakers, (400,))
+        self.assertEqual(dlc_query(400, True).categories, flk.LOCAL_REGULATIONS)
 
     async def test_high_search(self):
         url, payload = await self.payload(lambda p: p.search_title("监狱法"))

@@ -96,11 +96,23 @@ async def download_all(limit: int, jobs: int):
     finish(await run_pages(p, lambda n: p.search(query, n), limit, jobs=jobs))
 
 
+def dlc_query(region_code: int, all_validity: bool) -> FlkQuery:
+    """地方性法规检索条件。默认只取现行/尚未生效；--all-validity 连已修改、已废止的
+    历史版本一起取，用于补全版本链（旧版正文与公布日）。"""
+    validity = (flk.ALL_VALIDITY if all_validity
+                else (flk.NOT_YET_VALID, flk.VALID))
+    return FlkQuery(categories=flk.LOCAL_REGULATIONS,
+                    lawmakers=(region_code,), validity=validity)
+
+
 @click.command()
 @click.argument("regions", nargs=-1, required=True)
 @limit_option
+@click.option("--all-validity", is_flag=True, default=False,
+              help="同时取已修改、已废止版本（默认只取现行/尚未生效），用于补全版本链")
 @async_command
-async def download_dlc(regions: tuple[str, ...], limit: int, jobs: int):
+async def download_dlc(regions: tuple[str, ...], limit: int, jobs: int,
+                      all_validity: bool):
     """下载地方性法规。地区可以写名称、编号或编号范围，如「北京」「7-31」「3,5,8-10」，
     编号从 1（北京）到 31（新疆）。多个地区逐个下载，--limit 是每个地区的上限。"""
     try:
@@ -112,7 +124,7 @@ async def download_dlc(regions: tuple[str, ...], limit: int, jobs: int):
     for i, region in enumerate(names, 1):
         if len(names) > 1:
             click.echo(f"\n== [{i}/{len(names)}] {region}")
-        query = FlkQuery(categories=flk.LOCAL_REGULATIONS, lawmakers=(REGION_CODE_MAP[region],))
+        query = dlc_query(REGION_CODE_MAP[region], all_validity)
         click.echo(f"Downloading {limit if limit > 0 else 'all'}: {query}")
         result = await run_pages(
             p, lambda n, query=query: p.search(query, n), limit, jobs=jobs,
