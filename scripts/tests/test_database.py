@@ -302,6 +302,35 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(old.valid_to, "2026-12-31")
         self.assertEqual(new.valid_to, "2099-12-31")
 
+    def test_title_key_version_chain_persists_across_updates(self):
+        # 新旧标题仅差书名号内「中华人民共和国」：按同一部法版本链衔接且重跑不丢
+        old_title = "某省实施《人民代表大会代表法》办法"
+        new_title = "某省实施《中华人民共和国人民代表大会代表法》办法"
+        self.write(f"地方性法规/{old_title}(2016-05-27).md", law_text(old_title, ["第一条 内容"]))
+        self.write(f"地方性法规/{new_title}(2026-12-24).md", law_text(new_title, ["第五十二条 本办法自2027年1月1日起施行。"]))
+        self.update()
+        self.update()
+        old = self.law(old_title, "2016-05-27")
+        new = self.law(new_title, "2026-12-24")
+        self.assertEqual(old.valid_to, "2026-12-31")
+        self.assertTrue(Relationship.select().where(Relationship.source_id == new.id,
+                                                    Relationship.target_id == old.id,
+                                                    Relationship.type == Relationship.SUPERSEDES).exists())
+
+    def test_abolish_title_key_inner_brackets(self):
+        # 废止条款内写〈中华人民共和国…〉，库内旧法名称为《…》：仍能自动建 abolishes 并持久化
+        old_title = "某省实施《妇女权益保障法》办法"
+        self.write(f"地方性法规/{old_title}(2007-11-30).md", law_text(old_title, ["第一条 内容"]))
+        self.write("地方性法规/某省妇女权益保障条例(2026-11-26).md",
+                   law_text("某省妇女权益保障条例", ["第三十八条 本条例自2027年1月1日起施行。1993年11月12日通过的《某省实施〈中华人民共和国妇女权益保障法〉办法》同时废止。"]))
+        self.update()
+        count, _ = self.update()
+        old = self.law(old_title, "2007-11-30")
+        self.assertEqual(old.valid_to, "2026-12-31")
+        self.assertEqual(count["restored"], 0)
+        self.assertTrue(Relationship.select().where(Relationship.target_id == old.id,
+                                                    Relationship.type == Relationship.ABOLISHES).exists())
+
     def test_same_effective_date_duplicate_not_degenerate(self):
         # 同一版本被按通过日/发布日重复收录、施行日相同：不得写出早于旧版施行日的失效日
         self.write("部门规章/某部/甲法(2021-11-16).md",

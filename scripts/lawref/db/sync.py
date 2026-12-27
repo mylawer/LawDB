@@ -24,6 +24,7 @@ from lawref.db.analysis import (
 from lawref.db.models import FOREVER, UNKNOWN_EXPIRY, Category, Law, LawFlag, Relationship
 from lawref.db.store import Database
 from lawref.document import INFO_END, split_filename, split_stem
+from lawref.text import title_key
 
 # 部门规章目录的顺序：国家规章库的部门列表（国务院机构序列），目录名按仓库里的写法
 DEPARTMENT_ORDER = [
@@ -223,10 +224,11 @@ def update_versions(db: Database) -> int:
     contents: dict[str, str] = {}
     # 同一部法的版本排序键：公布日 > 施行日 > 题注里第一个日期（通过/批准）。
     # 后两者只用于排序，不写进 publish，页面上不会出现假的公布日期。
+    # 分组用 title_key：书名号里多写「中华人民共和国」或内层〈〉写法不拆成两组。
     order: dict = {}
     all_laws = list(Law.select())
     for law in all_laws:
-        groups[law.name].append(law)
+        groups[title_key(law.name)].append(law)
         if path := db.resolve(law, categories):
             text = path.read_text(encoding="utf-8")
             contents[law.id] = text
@@ -412,6 +414,10 @@ def invalidate_laws(db: Database) -> int:
     count = 0
     # 被废止的版本 id → (生效日期, 废止它的法规, 被废止的版本)
     earliest: dict = {}
+    # 废止条款里的书名号内常写「〈中华人民共和国…法〉」，库内标题为「《…法》」，按 title_key 对齐
+    by_title_key: dict[str, list[Law]] = defaultdict(list)
+    for law in Law.select():
+        by_title_key[title_key(law.name)].append(law)
     for law, path in db.resolved_laws():
         if law.level == "案例":
             continue
@@ -426,9 +432,9 @@ def invalidate_laws(db: Database) -> int:
             continue
         for name in abolished_names:
             # 同名版本之间的失效衔接由 update_versions 处理，此处只处理跨法律废止
-            if name == law.name:
+            if title_key(name) == title_key(law.name):
                 continue
-            versions = sorted(Law.select().where(Law.name == name), key=lambda x: x.publish or "")
+            versions = sorted(by_title_key.get(title_key(name), []), key=lambda x: x.publish or "")
             if not versions:
                 continue
             last = versions[-1]
